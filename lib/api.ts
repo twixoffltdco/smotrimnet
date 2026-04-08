@@ -12,6 +12,31 @@ let channelsCache: Channel[] | null = null
 let cacheTimestamp: number = 0
 const CACHE_DURATION = 5 * 60 * 1000 // 5 minutes
 
+function sanitizeHttpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+
+  const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed
+
+  // Allow local/public paths
+  if (normalized.startsWith('/')) {
+    return normalized
+  }
+
+  try {
+    const url = new URL(normalized)
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return normalized
+    }
+  } catch {
+    return undefined
+  }
+
+  return undefined
+}
+
 function slugify(text: string | undefined | null): string {
   if (!text) return ''
   return String(text)
@@ -116,7 +141,7 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       id: `stv-${channel.id || channel.slug || slugify(channel.name)}`,
       name: channel.name || 'Unknown Channel',
       slug: channel.slug || slugify(channel.name) || `channel-${channel.id}`,
-      logo: channel.logo,
+      logo: sanitizeHttpUrl(channel.logo),
       category: channel.category || getCategoryFromName(channel.name),
       description: channel.description || `Смотрите ${channel.name} онлайн бесплатно в прямом эфире`,
       country: channel.country || 'RU',
@@ -171,7 +196,7 @@ export async function fetchIPTVChannels(): Promise<Channel[]> {
         id: `iptv-${channel.id}`,
         name: channel.name,
         slug: slugify(channel.name),
-        logo: channel.logo,
+        logo: sanitizeHttpUrl(channel.logo),
         category: translateCategory(category),
         description: `Смотрите ${channel.name} онлайн бесплатно в высоком качестве`,
         country: channel.country,
