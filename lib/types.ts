@@ -5,6 +5,13 @@ export interface StreamLiveTVChannel {
   slug: string
   uuid?: string
   logo?: string
+  embedUrl?: string
+  embed_url?: string
+  playerUrl?: string
+  player_url?: string
+  streamUrl?: string
+  stream_url?: string
+  url?: string
   category?: string
   description?: string
   country?: string
