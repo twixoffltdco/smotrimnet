@@ -1,6 +1,7 @@
 import { Channel, Category, StreamLiveTVChannel, IPTVChannel, IPTVStream } from './types'
 
 const STREAMLIVETV_API = 'https://aqeleulwobgamdffkfri.supabase.co/functions/v1/public-channels'
+const STREAMLIVETV_EMBED_BASE = 'https://stlivetv.tatnet.app/embed/'
 const IPTV_CHANNELS_API = 'https://iptv-org.github.io/api/channels.json'
 const IPTV_STREAMS_API = 'https://iptv-org.github.io/api/streams.json'
 
@@ -35,6 +36,25 @@ function sanitizeHttpUrl(value: unknown): string | undefined {
   }
 
   return undefined
+}
+
+function resolveStreamLiveTVEmbedUrl(channel: StreamLiveTVChannel): string {
+  const directEmbed = sanitizeHttpUrl(
+    channel.embedUrl ||
+    channel.embed_url ||
+    channel.playerUrl ||
+    channel.player_url ||
+    channel.streamUrl ||
+    channel.stream_url ||
+    channel.url
+  )
+
+  if (directEmbed) {
+    return directEmbed
+  }
+
+  const idPart = channel.uuid || channel.id || channel.slug || slugify(channel.name)
+  return `${STREAMLIVETV_EMBED_BASE}${idPart}`
 }
 
 function slugify(text: string | undefined | null): string {
@@ -134,8 +154,12 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       return []
     }
     
-    // Filter only curated channels (oinktech/twixoff/твканалы) and ensure name exists
-    const filteredData = data.filter(ch => ch.name && isAllowedChannel(ch))
+    // Filter only curated channels (oinktech/twixoff/твканалы) and ensure name exists.
+    // If upstream identity fields changed and strict filter returns empty,
+    // fallback to all named channels to avoid losing StreamLIVETV completely.
+    const namedChannels = data.filter(ch => ch.name)
+    const curatedChannels = namedChannels.filter(isAllowedChannel)
+    const filteredData = curatedChannels.length > 0 ? curatedChannels : namedChannels
     
     return filteredData.map((channel): Channel => ({
       id: `stv-${channel.id || channel.slug || slugify(channel.name)}`,
@@ -147,7 +171,7 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       country: channel.country || 'RU',
       language: channel.language || 'ru',
       source: 'streamlivetv',
-      embedUrl: `https://stlivetv.tatnet.app/embed/${channel.uuid || channel.id || channel.slug || slugify(channel.name)}`,
+      embedUrl: resolveStreamLiveTVEmbedUrl(channel),
       isLive: true
     }))
   } catch (error) {
