@@ -37,19 +37,32 @@ function getCategoryFromName(name: string): string {
 
 // Filter function - only allow oinktech and twixoff channels
 function isAllowedChannel(channel: StreamLiveTVChannel): boolean {
-  const owner = channel.owner?.toLowerCase() || ''
-  const name = channel.name?.toLowerCase() || ''
+  // Safely extract owner as string
+  let owner = ''
+  if (typeof channel.owner === 'string') {
+    owner = channel.owner.toLowerCase()
+  } else if (channel.owner && typeof channel.owner === 'object') {
+    // If owner is an object, try to get name or username property
+    const ownerObj = channel.owner as Record<string, unknown>
+    owner = String(ownerObj.name || ownerObj.username || ownerObj.id || '').toLowerCase()
+  }
+  
+  // Safely extract name as string
+  const name = typeof channel.name === 'string' ? channel.name.toLowerCase() : ''
+  
+  // Check all possible identifiers
+  const slug = typeof channel.slug === 'string' ? channel.slug.toLowerCase() : ''
+  const id = String(channel.id || '').toLowerCase()
   
   // Check if owner is in allowed list
   for (const allowed of ALLOWED_OWNERS) {
-    if (owner.includes(allowed.toLowerCase())) {
+    const allowedLower = allowed.toLowerCase()
+    if (owner.includes(allowedLower) || 
+        name.includes(allowedLower) || 
+        slug.includes(allowedLower) ||
+        id.includes(allowedLower)) {
       return true
     }
-  }
-  
-  // Also check if the channel name contains allowed identifiers
-  if (name.includes('oinktech') || name.includes('twixoff')) {
-    return true
   }
   
   return false
