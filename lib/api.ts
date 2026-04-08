@@ -12,8 +12,9 @@ let channelsCache: Channel[] | null = null
 let cacheTimestamp: number = 0
 const CACHE_DURATION = 5 * 60 * 1000 // 5 minutes
 
-function slugify(text: string): string {
-  return text
+function slugify(text: string | undefined | null): string {
+  if (!text) return ''
+  return String(text)
     .toLowerCase()
     .replace(/[^a-z0-9а-яё\s-]/gi, '')
     .replace(/\s+/g, '-')
@@ -102,13 +103,13 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       return []
     }
     
-    // Filter only allowed channels (oinktech, twixoff)
-    const filteredData = data.filter(isAllowedChannel)
+    // Filter only allowed channels (oinktech, twixoff) and ensure name exists
+    const filteredData = data.filter(ch => ch.name && isAllowedChannel(ch))
     
     return filteredData.map((channel): Channel => ({
-      id: `stv-${channel.id || channel.slug}`,
-      name: channel.name,
-      slug: channel.slug || slugify(channel.name),
+      id: `stv-${channel.id || channel.slug || slugify(channel.name)}`,
+      name: channel.name || 'Unknown Channel',
+      slug: channel.slug || slugify(channel.name) || `channel-${channel.id}`,
       logo: channel.logo,
       category: channel.category || getCategoryFromName(channel.name),
       description: channel.description || `Смотрите ${channel.name} онлайн бесплатно в прямом эфире`,
