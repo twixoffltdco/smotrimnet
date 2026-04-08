@@ -1,0 +1,266 @@
+import { Channel, Category, StreamLiveTVChannel, IPTVChannel, IPTVStream } from './types'
+
+const STREAMLIVETV_API = 'https://aqeleulwobgamdffkfri.supabase.co/functions/v1/public-channels'
+const IPTV_CHANNELS_API = 'https://iptv-org.github.io/api/channels.json'
+const IPTV_STREAMS_API = 'https://iptv-org.github.io/api/streams.json'
+
+// Allowed channel owners - only oinktech and twixoff
+const ALLOWED_OWNERS = ['oinktech', 'twixoff', 'StreamLIVETV']
+
+// Cache for channels
+let channelsCache: Channel[] | null = null
+let cacheTimestamp: number = 0
+const CACHE_DURATION = 5 * 60 * 1000 // 5 minutes
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яё\s-]/gi, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .trim()
+}
+
+function getCategoryFromName(name: string): string {
+  const lowerName = name.toLowerCase()
+  
+  if (lowerName.includes('news') || lowerName.includes('новост')) return 'Новости'
+  if (lowerName.includes('sport') || lowerName.includes('спорт') || lowerName.includes('футбол') || lowerName.includes('матч')) return 'Спорт'
+  if (lowerName.includes('music') || lowerName.includes('музык') || lowerName.includes('mtv')) return 'Музыка'
+  if (lowerName.includes('kids') || lowerName.includes('детск') || lowerName.includes('cartoon') || lowerName.includes('мульт')) return 'Детские'
+  if (lowerName.includes('movie') || lowerName.includes('кино') || lowerName.includes('film') || lowerName.includes('фильм')) return 'Фильмы'
+  if (lowerName.includes('document') || lowerName.includes('discovery') || lowerName.includes('nat geo') || lowerName.includes('познав')) return 'Познавательные'
+  if (lowerName.includes('entertain') || lowerName.includes('развлек') || lowerName.includes('comedy')) return 'Развлекательные'
+  
+  return 'Общие'
+}
+
+// Filter function - only allow oinktech and twixoff channels
+function isAllowedChannel(channel: StreamLiveTVChannel): boolean {
+  const owner = channel.owner?.toLowerCase() || ''
+  const name = channel.name?.toLowerCase() || ''
+  
+  // Check if owner is in allowed list
+  for (const allowed of ALLOWED_OWNERS) {
+    if (owner.includes(allowed.toLowerCase())) {
+      return true
+    }
+  }
+  
+  // Also check if the channel name contains allowed identifiers
+  if (name.includes('oinktech') || name.includes('twixoff')) {
+    return true
+  }
+  
+  return false
+}
+
+export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
+  try {
+    const response = await fetch(STREAMLIVETV_API, {
+      next: { revalidate: 300 }, // Revalidate every 5 minutes
+      headers: {
+        'Accept': 'application/json',
+      }
+    })
+    
+    if (!response.ok) {
+      console.error('StreamLIVETV API error:', response.status)
+      return []
+    }
+    
+    const data: StreamLiveTVChannel[] = await response.json()
+    
+    // Filter only allowed channels (oinktech, twixoff)
+    const filteredData = data.filter(isAllowedChannel)
+    
+    return filteredData.map((channel): Channel => ({
+      id: `stv-${channel.id || channel.slug}`,
+      name: channel.name,
+      slug: channel.slug || slugify(channel.name),
+      logo: channel.logo,
+      category: channel.category || getCategoryFromName(channel.name),
+      description: channel.description || `Смотрите ${channel.name} онлайн бесплатно в прямом эфире`,
+      country: channel.country || 'RU',
+      language: channel.language || 'ru',
+      source: 'streamlivetv',
+      embedUrl: `https://stlivetv.tatnet.app/embed/${channel.slug || slugify(channel.name)}`,
+      isLive: true
+    }))
+  } catch (error) {
+    console.error('Failed to fetch StreamLIVETV channels:', error)
+    return []
+  }
+}
+
+export async function fetchIPTVChannels(): Promise<Channel[]> {
+  try {
+    const [channelsRes, streamsRes] = await Promise.all([
+      fetch(IPTV_CHANNELS_API, { next: { revalidate: 3600 } }),
+      fetch(IPTV_STREAMS_API, { next: { revalidate: 3600 } })
+    ])
+    
+    if (!channelsRes.ok || !streamsRes.ok) {
+      console.error('IPTV API error')
+      return []
+    }
+    
+    const channels: IPTVChannel[] = await channelsRes.json()
+    const streams: IPTVStream[] = await streamsRes.json()
+    
+    // Create a map of streams by channel id
+    const streamMap = new Map<string, IPTVStream>()
+    streams.forEach(stream => {
+      if (!streamMap.has(stream.channel)) {
+        streamMap.set(stream.channel, stream)
+      }
+    })
+    
+    // Filter Russian channels that have streams and are SFW
+    const russianChannels = channels.filter(ch => 
+      (ch.country === 'RU' || ch.languages?.includes('rus')) && 
+      !ch.is_nsfw && 
+      !ch.closed &&
+      streamMap.has(ch.id)
+    ).slice(0, 100) // Limit to 100 channels
+    
+    return russianChannels.map((channel): Channel => {
+      const stream = streamMap.get(channel.id)
+      const category = channel.categories?.[0] || getCategoryFromName(channel.name)
+      
+      return {
+        id: `iptv-${channel.id}`,
+        name: channel.name,
+        slug: slugify(channel.name),
+        logo: channel.logo,
+        category: translateCategory(category),
+        description: `Смотрите ${channel.name} онлайн бесплатно в высоком качестве`,
+        country: channel.country,
+        language: channel.languages?.[0] || 'ru',
+        source: 'iptv',
+        streamUrl: stream?.url,
+        isLive: true
+      }
+    })
+  } catch (error) {
+    console.error('Failed to fetch IPTV channels:', error)
+    return []
+  }
+}
+
+function translateCategory(category: string): string {
+  const translations: Record<string, string> = {
+    'general': 'Общие',
+    'news': 'Новости',
+    'sports': 'Спорт',
+    'music': 'Музыка',
+    'movies': 'Фильмы',
+    'kids': 'Детские',
+    'entertainment': 'Развлекательные',
+    'documentary': 'Познавательные',
+    'education': 'Познавательные',
+    'culture': 'Культура',
+    'lifestyle': 'Образ жизни',
+    'comedy': 'Развлекательные',
+    'animation': 'Детские',
+    'classic': 'Классика',
+    'cooking': 'Кулинария',
+    'business': 'Бизнес',
+    'travel': 'Путешествия',
+    'religious': 'Религиозные',
+    'science': 'Научные',
+    'shop': 'Магазины',
+    'xxx': 'Для взрослых',
+    'outdoor': 'Активный отдых',
+    'auto': 'Авто',
+    'relax': 'Релакс',
+    'series': 'Сериалы',
+    'weather': 'Погода',
+    'legislative': 'Политика'
+  }
+  
+  return translations[category.toLowerCase()] || category
+}
+
+export async function getAllChannels(): Promise<Channel[]> {
+  const now = Date.now()
+  
+  if (channelsCache && now - cacheTimestamp < CACHE_DURATION) {
+    return channelsCache
+  }
+  
+  const [streamLiveTVChannels, iptvChannels] = await Promise.all([
+    fetchStreamLiveTVChannels(),
+    fetchIPTVChannels()
+  ])
+  
+  // Merge channels, preferring StreamLIVETV for duplicates
+  const channelMap = new Map<string, Channel>()
+  
+  // Add IPTV channels first
+  iptvChannels.forEach(ch => {
+    channelMap.set(ch.name.toLowerCase(), ch)
+  })
+  
+  // Override with StreamLIVETV channels
+  streamLiveTVChannels.forEach(ch => {
+    channelMap.set(ch.name.toLowerCase(), ch)
+  })
+  
+  channelsCache = Array.from(channelMap.values())
+  cacheTimestamp = now
+  
+  return channelsCache
+}
+
+export async function getChannelBySlug(slug: string): Promise<Channel | null> {
+  const channels = await getAllChannels()
+  return channels.find(ch => ch.slug === slug) || null
+}
+
+export async function getChannelsByCategory(category: string): Promise<Channel[]> {
+  const channels = await getAllChannels()
+  if (category === 'all' || !category) return channels
+  return channels.filter(ch => ch.category.toLowerCase() === category.toLowerCase())
+}
+
+export async function getCategories(): Promise<Category[]> {
+  const channels = await getAllChannels()
+  const categoryMap = new Map<string, number>()
+  
+  channels.forEach(ch => {
+    const count = categoryMap.get(ch.category) || 0
+    categoryMap.set(ch.category, count + 1)
+  })
+  
+  const categories: Category[] = [
+    { id: 'all', name: 'Все каналы', slug: 'all', count: channels.length }
+  ]
+  
+  categoryMap.forEach((count, name) => {
+    categories.push({
+      id: slugify(name),
+      name,
+      slug: slugify(name),
+      count
+    })
+  })
+  
+  // Sort by count descending
+  return categories.sort((a, b) => {
+    if (a.slug === 'all') return -1
+    if (b.slug === 'all') return 1
+    return b.count - a.count
+  })
+}
+
+export async function searchChannels(query: string): Promise<Channel[]> {
+  const channels = await getAllChannels()
+  const lowerQuery = query.toLowerCase()
+  
+  return channels.filter(ch => 
+    ch.name.toLowerCase().includes(lowerQuery) ||
+    ch.category.toLowerCase().includes(lowerQuery) ||
+    ch.description?.toLowerCase().includes(lowerQuery)
+  )
+}
