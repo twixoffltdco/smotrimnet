@@ -3,13 +3,17 @@ export interface StreamLiveTVChannel {
   id: string
   name: string
   slug: string
+  uuid?: string
   logo?: string
   category?: string
   description?: string
   country?: string
   language?: string
   website?: string
-  owner?: string
+  owner?: string | Record<string, unknown> | Array<string | Record<string, unknown>>
+  source?: string
+  username?: string
+  author?: string | Record<string, unknown>
   created_at?: string
   updated_at?: string
 }
