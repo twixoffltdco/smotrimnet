@@ -69,7 +69,25 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       return []
     }
     
-    const data: StreamLiveTVChannel[] = await response.json()
+    const rawData = await response.json()
+    
+    // Handle different API response formats (array or object with data property)
+    let data: StreamLiveTVChannel[] = []
+    if (Array.isArray(rawData)) {
+      data = rawData
+    } else if (rawData && typeof rawData === 'object') {
+      // Try common object properties that might contain the array
+      data = rawData.data || rawData.channels || rawData.items || rawData.results || []
+      if (!Array.isArray(data)) {
+        // If still not an array, try to extract all values
+        data = Object.values(rawData).filter(Array.isArray).flat() as StreamLiveTVChannel[]
+      }
+    }
+    
+    if (!Array.isArray(data)) {
+      console.error('StreamLIVETV API: unexpected data format', typeof rawData)
+      return []
+    }
     
     // Filter only allowed channels (oinktech, twixoff)
     const filteredData = data.filter(isAllowedChannel)
@@ -95,9 +113,10 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
 
 export async function fetchIPTVChannels(): Promise<Channel[]> {
   try {
+    // Use cache: 'no-store' for large files that exceed Next.js cache limit (2MB)
     const [channelsRes, streamsRes] = await Promise.all([
-      fetch(IPTV_CHANNELS_API, { next: { revalidate: 3600 } }),
-      fetch(IPTV_STREAMS_API, { next: { revalidate: 3600 } })
+      fetch(IPTV_CHANNELS_API, { cache: 'no-store' }),
+      fetch(IPTV_STREAMS_API, { cache: 'no-store' })
     ])
     
     if (!channelsRes.ok || !streamsRes.ok) {
