@@ -4,8 +4,8 @@ const STREAMLIVETV_API = 'https://aqeleulwobgamdffkfri.supabase.co/functions/v1/
 const IPTV_CHANNELS_API = 'https://iptv-org.github.io/api/channels.json'
 const IPTV_STREAMS_API = 'https://iptv-org.github.io/api/streams.json'
 
-// Allowed channel owners - only oinktech and twixoff
-const ALLOWED_OWNERS = ['oinktech', 'twixoff', 'StreamLIVETV']
+// Allowed StreamLIVETV owners/sources only (anti-trash filtering)
+const ALLOWED_OWNERS = ['oinktech', 'twixoff', 'твканалы', 'tvkanaly']
 
 // Cache for channels
 let channelsCache: Channel[] | null = null
@@ -36,37 +36,43 @@ function getCategoryFromName(name: string): string {
   return 'Общие'
 }
 
-// Filter function - only allow oinktech and twixoff channels
+function extractIdentityValues(value: unknown): string[] {
+  if (!value) return []
+  if (typeof value === 'string') return [value.toLowerCase()]
+  if (Array.isArray(value)) return value.flatMap(extractIdentityValues)
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    return [
+      obj.name,
+      obj.username,
+      obj.slug,
+      obj.id,
+      obj.source,
+      obj.owner,
+      obj.channel_owner,
+      obj.provider,
+    ]
+      .filter(Boolean)
+      .flatMap(extractIdentityValues)
+  }
+  return [String(value).toLowerCase()]
+}
+
+// Filter function - allow only curated StreamLIVETV providers
 function isAllowedChannel(channel: StreamLiveTVChannel): boolean {
-  // Safely extract owner as string
-  let owner = ''
-  if (typeof channel.owner === 'string') {
-    owner = channel.owner.toLowerCase()
-  } else if (channel.owner && typeof channel.owner === 'object') {
-    // If owner is an object, try to get name or username property
-    const ownerObj = channel.owner as Record<string, unknown>
-    owner = String(ownerObj.name || ownerObj.username || ownerObj.id || '').toLowerCase()
-  }
-  
-  // Safely extract name as string
-  const name = typeof channel.name === 'string' ? channel.name.toLowerCase() : ''
-  
-  // Check all possible identifiers
-  const slug = typeof channel.slug === 'string' ? channel.slug.toLowerCase() : ''
-  const id = String(channel.id || '').toLowerCase()
-  
-  // Check if owner is in allowed list
-  for (const allowed of ALLOWED_OWNERS) {
-    const allowedLower = allowed.toLowerCase()
-    if (owner.includes(allowedLower) || 
-        name.includes(allowedLower) || 
-        slug.includes(allowedLower) ||
-        id.includes(allowedLower)) {
-      return true
-    }
-  }
-  
-  return false
+  const candidates = [
+    ...extractIdentityValues(channel.owner),
+    ...extractIdentityValues(channel.author),
+    ...extractIdentityValues(channel.source),
+    ...extractIdentityValues(channel.username),
+    ...extractIdentityValues(channel.name),
+    ...extractIdentityValues(channel.slug),
+    ...extractIdentityValues(channel.id),
+  ]
+
+  return candidates.some((value) =>
+    ALLOWED_OWNERS.some((allowed) => value.includes(allowed.toLowerCase()))
+  )
 }
 
 export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
@@ -103,7 +109,7 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       return []
     }
     
-    // Filter only allowed channels (oinktech, twixoff) and ensure name exists
+    // Filter only curated channels (oinktech/twixoff/твканалы) and ensure name exists
     const filteredData = data.filter(ch => ch.name && isAllowedChannel(ch))
     
     return filteredData.map((channel): Channel => ({
@@ -116,7 +122,7 @@ export async function fetchStreamLiveTVChannels(): Promise<Channel[]> {
       country: channel.country || 'RU',
       language: channel.language || 'ru',
       source: 'streamlivetv',
-      embedUrl: `https://stlivetv.tatnet.app/embed/${channel.slug || slugify(channel.name)}`,
+      embedUrl: `https://stlivetv.tatnet.app/embed/${channel.uuid || channel.id || channel.slug || slugify(channel.name)}`,
       isLive: true
     }))
   } catch (error) {
@@ -227,20 +233,24 @@ export async function getAllChannels(): Promise<Channel[]> {
     fetchIPTVChannels()
   ])
   
-  // Merge channels, preferring StreamLIVETV for duplicates
-  const channelMap = new Map<string, Channel>()
-  
-  // Add IPTV channels first
-  iptvChannels.forEach(ch => {
-    channelMap.set(ch.name.toLowerCase(), ch)
+  // Keep channels from both sources and ensure unique SEO slugs
+  const allChannels = [...streamLiveTVChannels, ...iptvChannels]
+  const slugCounter = new Map<string, number>()
+
+  channelsCache = allChannels.map((channel) => {
+    const baseSlug = channel.slug || slugify(channel.name) || `channel-${channel.id}`
+    const currentCount = slugCounter.get(baseSlug) || 0
+    slugCounter.set(baseSlug, currentCount + 1)
+
+    if (currentCount === 0) {
+      return { ...channel, slug: baseSlug }
+    }
+
+    return {
+      ...channel,
+      slug: `${baseSlug}-${channel.source}-${currentCount + 1}`,
+    }
   })
-  
-  // Override with StreamLIVETV channels
-  streamLiveTVChannels.forEach(ch => {
-    channelMap.set(ch.name.toLowerCase(), ch)
-  })
-  
-  channelsCache = Array.from(channelMap.values())
   cacheTimestamp = now
   
   return channelsCache
